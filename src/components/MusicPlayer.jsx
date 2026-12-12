@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon, Modal, Spinner } from './UI.jsx';
 import {
   downloadTrackFile,
@@ -14,6 +14,66 @@ import {
 function formatDuration(seconds) {
   if (!seconds) return '';
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/* ---------- Hiding the mini bar ----------
+ * On phones the mini bar must never sit on top of a text box. It slides out of view:
+ *   1. while any screen asks for it with useHideMusicBar(true) (e.g. the chat drawer), and
+ *   2. while the on-screen keyboard is open (any text box on any screen).
+ * The music keeps playing. The request is stored as an attribute on <html>, so it works
+ * even if this file ends up bundled twice.
+ */
+const HIDE_ATTR = 'data-hide-music-bar';
+const KEYBOARD_MIN_PX = 150; // the visible area shrank this much: the keyboard is open
+
+function changeHideCount(delta) {
+  const root = document.documentElement;
+  const next = Math.max(0, (Number(root.getAttribute(HIDE_ATTR)) || 0) + delta);
+  if (next) root.setAttribute(HIDE_ATTR, String(next));
+  else root.removeAttribute(HIDE_ATTR);
+}
+
+/** Hide the music bar while `active` is true. */
+export function useHideMusicBar(active) {
+  useEffect(() => {
+    if (!active) return undefined;
+    changeHideCount(1);
+    return () => changeHideCount(-1);
+  }, [active]);
+}
+
+const isTextField = (el) =>
+  !!el &&
+  (el.isContentEditable ||
+    el.tagName === 'TEXTAREA' ||
+    (el.tagName === 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(el.type)));
+
+function keyboardOpen() {
+  const vv = window.visualViewport;
+  if (vv && window.innerHeight - vv.height > KEYBOARD_MIN_PX) return true;
+  // Touch screens: a focused text box means the keyboard is (about to be) open.
+  return window.matchMedia('(pointer: coarse)').matches && isTextField(document.activeElement);
+}
+
+function subscribeHide(listener) {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: [HIDE_ATTR] });
+  const vv = window.visualViewport;
+  vv?.addEventListener('resize', listener);
+  document.addEventListener('focusin', listener);
+  document.addEventListener('focusout', listener);
+  return () => {
+    observer.disconnect();
+    vv?.removeEventListener('resize', listener);
+    document.removeEventListener('focusin', listener);
+    document.removeEventListener('focusout', listener);
+  };
+}
+
+const isBarHidden = () => document.documentElement.hasAttribute(HIDE_ATTR) || keyboardOpen();
+
+function useMusicBarHidden() {
+  return useSyncExternalStore(subscribeHide, isBarHidden, () => false);
 }
 
 /**
@@ -34,6 +94,7 @@ export default function MusicPlayer({ enabled, volume, onVolumeChange, tracksVer
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState({}); // trackId -> 'saving' | 'downloading'
   const [error, setError] = useState('');
+  const barHidden = useMusicBarHidden();
 
   /* ---------- Playlist ---------- */
 
@@ -218,7 +279,21 @@ export default function MusicPlayer({ enabled, volume, onVolumeChange, tracksVer
       {audioEl}
 
       {/* Mini player bar */}
-      <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div
+        inert={barHidden}
+        aria-hidden={barHidden || undefined}
+        className="fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        style={{
+          transform: barHidden ? 'translateY(130%)' : 'translateY(0)',
+          opacity: barHidden ? 0 : 1,
+          visibility: barHidden ? 'hidden' : 'visible',
+          pointerEvents: barHidden ? 'none' : undefined,
+          // Slide out, then become invisible; when coming back, become visible first.
+          transition: barHidden
+            ? 'transform 250ms ease-in, opacity 250ms ease-in, visibility 0s linear 250ms'
+            : 'transform 300ms ease-out, opacity 300ms ease-out, visibility 0s',
+        }}
+      >
         <div className="mx-auto flex max-w-xl items-center gap-2 rounded-2xl bg-[#0d1b44]/95 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur">
           <button
             type="button"
