@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Board from '../components/Board.jsx';
-import GameChat from '../components/GameChat.jsx';
+import GameChat, { ChatIcon } from '../components/GameChat.jsx';
 import {
   Button,
   Card,
@@ -41,9 +41,7 @@ import {
 /** "Capture is mandatory!" when the side to move must capture (defined here so this page has no extra imports). */
 function captureNotice(state, show = true) {
   if (!show || state.status !== GAME_STATUS.PLAYING) return '';
-  return hasCapture(getLegalMoves(state.board, state.turn))
-    ? 'Capture is mandatory!'
-    : '';
+  return hasCapture(getLegalMoves(state.board, state.turn)) ? 'Capture is mandatory!' : '';
 }
 
 function WaitingRoom({ room, onCancel }) {
@@ -68,15 +66,8 @@ function WaitingRoom({ room, onCancel }) {
   return (
     <Card className="mt-6 text-center">
       <p className="text-white/60">Share this code with your friend</p>
-      <div className="my-4 select-all font-mono text-5xl font-black tracking-[0.25em] text-amber-300">
-        {room.code}
-      </div>
-      <Button
-        variant="primary"
-        icon={copied ? 'check' : 'share'}
-        className="w-full"
-        onClick={share}
-      >
+      <div className="my-4 select-all font-mono text-5xl font-black tracking-[0.25em] text-amber-300">{room.code}</div>
+      <Button variant="primary" icon={copied ? 'check' : 'share'} className="w-full" onClick={share}>
         {copied ? 'Copied!' : 'Share Invite'}
       </Button>
       <div className="my-6 flex items-center justify-center gap-3 text-white/70">
@@ -89,13 +80,7 @@ function WaitingRoom({ room, onCancel }) {
   );
 }
 
-export default function OnlineGame({
-  nav,
-  roomId,
-  user,
-  settings,
-  refreshProfile,
-}) {
+export default function OnlineGame({ nav, roomId, user, settings, refreshProfile }) {
   const [room, setRoom] = useState(null);
   const [game, setGame] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -105,6 +90,8 @@ export default function OnlineGame({
   const [confirmResign, setConfirmResign] = useState(false);
   const [hideResult, setHideResult] = useState(false);
   const [, setTick] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false); // mobile chat drawer
+  const [chatUnread, setChatUnread] = useState(0);
 
   const roomRef = useRef(null);
   const gameRef = useRef(null);
@@ -113,8 +100,7 @@ export default function OnlineGame({
   const applyRoom = useCallback((r) => {
     if (!r) return;
     const current = roomRef.current;
-    if (current && new Date(r.updated_at) < new Date(current.updated_at))
-      return; // stale
+    if (current && new Date(r.updated_at) < new Date(current.updated_at)) return; // stale
 
     if (current?.status === 'waiting' && r.status === 'playing') sfx.king(); // opponent joined
 
@@ -130,8 +116,7 @@ export default function OnlineGame({
     } else {
       const result = verifyRoomUpdate(prev, r);
       next = result.state;
-      if (result.suspicious)
-        setWarning('Your opponent made a move that breaks the rules.');
+      if (result.suspicious) setWarning('Your opponent made a move that breaks the rules.');
     }
 
     roomRef.current = r;
@@ -175,10 +160,12 @@ export default function OnlineGame({
     return () => clearInterval(id);
   }, [playing]);
 
-  // Refresh points once the game finishes.
+  // Refresh points once the game finishes, and close the mobile chat so the result shows.
   const finished = room?.status === 'finished';
   useEffect(() => {
-    if (finished) refreshProfile?.();
+    if (!finished) return;
+    refreshProfile?.();
+    setChatOpen(false);
   }, [finished, refreshProfile]);
 
   const myColor = getMyColor(room, user?.id);
@@ -252,9 +239,7 @@ export default function OnlineGame({
           />
         ) : (
           <Card className="mt-6 text-center">
-            <p className="mb-4 text-white/70">
-              This game hasn&apos;t started yet.
-            </p>
+            <p className="mb-4 text-white/70">This game hasn&apos;t started yet.</p>
             <Button variant="primary" onClick={() => nav('join', room.code)}>
               Join Game
             </Button>
@@ -267,17 +252,13 @@ export default function OnlineGame({
   const isPlayer = Boolean(myColor);
   const me = myColor || RED;
   const them = opponent(me);
-  const over =
-    game.status !== GAME_STATUS.PLAYING || room.status === 'finished';
+  const over = game.status !== GAME_STATUS.PLAYING || room.status === 'finished';
   const myTurn = !over && game.turn === me;
   const idle = secondsSinceLastMove(room);
-  const canClaim =
-    isPlayer && !over && !myTurn && !sending && idle >= TIMEOUT_SECONDS;
+  const canClaim = isPlayer && !over && !myTurn && !sending && idle >= TIMEOUT_SECONDS;
 
-  // Display names: "You" and the opponent's username (spectators see both usernames).
   const nameOf = (color) => {
-    if (!isPlayer)
-      return (color === RED ? room.red_name : room.black_name) || 'Player';
+    if (!isPlayer) return (color === RED ? room.red_name : room.black_name) || 'Player';
     return color === me ? 'You' : getOpponentName(room, me);
   };
 
@@ -285,14 +266,13 @@ export default function OnlineGame({
   const title = !isPlayer
     ? `${nameOf(game.winner)} Wins`
     : outcome === 'win'
-    ? 'You Win!'
-    : outcome === 'lose'
-    ? 'You Lost'
-    : "It's a Draw!";
+      ? 'You Win!'
+      : outcome === 'lose'
+        ? 'You Lost'
+        : "It's a Draw!";
   const earnedPoints = room.move_number >= 6;
 
-  const theirStatus =
-    !over && game.turn === them ? `Thinking… ${Math.floor(idle)}s` : '';
+  const theirStatus = !over && game.turn === them ? `Thinking… ${Math.floor(idle)}s` : '';
 
   return (
     <Screen
@@ -332,12 +312,10 @@ export default function OnlineGame({
                 showHints={settings.showHints}
               />
             }
-            notice={
-              error || (myTurn ? captureNotice(game, settings.showHints) : '')
-            }
+            notice={error || (myTurn ? captureNotice(game, settings.showHints) : '')}
             controls={
               isPlayer && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-[1fr_auto_1fr] gap-2 lg:grid-cols-2">
                   <Button
                     size="md"
                     variant="green"
@@ -345,20 +323,32 @@ export default function OnlineGame({
                     disabled={!canClaim}
                     onClick={() => run(() => claimTimeout(room.id))}
                   >
-                    {canClaim
-                      ? 'Claim Win'
-                      : `Timeout ${Math.max(
-                          0,
-                          Math.ceil(TIMEOUT_SECONDS - idle)
-                        )}s`}
+                    {canClaim ? (
+                      'Claim Win'
+                    ) : (
+                      <span className="whitespace-nowrap">
+                        <span className="hidden sm:inline">Timeout </span>
+                        {Math.max(0, Math.ceil(TIMEOUT_SECONDS - idle))}s
+                      </span>
+                    )}
                   </Button>
+                  {/* Mobile only: opens the chat drawer (on desktop the chat is always beside the board) */}
                   <Button
                     size="md"
-                    variant="danger"
-                    icon="flag"
-                    disabled={over}
-                    onClick={() => setConfirmResign(true)}
+                    variant="blue"
+                    className="relative !px-4 lg:hidden"
+                    onClick={() => setChatOpen(true)}
+                    aria-label={chatUnread ? `Open chat, ${chatUnread} new` : 'Open chat'}
                   >
+                    <ChatIcon className="h-5 w-5" />
+                    <span className="hidden min-[400px]:inline">Chat</span>
+                    {chatUnread > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-rose-500 px-1 text-[11px] font-black text-white ring-2 ring-[#040816]">
+                        {chatUnread > 9 ? '9+' : chatUnread}
+                      </span>
+                    )}
+                  </Button>
+                  <Button size="md" variant="danger" icon="flag" disabled={over} onClick={() => setConfirmResign(true)}>
                     Resign
                   </Button>
                 </div>
@@ -373,6 +363,9 @@ export default function OnlineGame({
             user={user}
             myColor={me}
             opponentName={getOpponentName(room, me)}
+            open={chatOpen}
+            onOpenChange={setChatOpen}
+            onUnreadChange={setChatUnread}
           />
         )}
       </div>
@@ -402,21 +395,15 @@ export default function OnlineGame({
       >
         {isPlayer &&
           (earnedPoints ? (
-            <p
-              className={`text-xl font-black ${
-                outcome === 'lose' ? 'text-rose-300' : 'text-amber-300'
-              }`}
-            >
+            <p className={`text-xl font-black ${outcome === 'lose' ? 'text-rose-300' : 'text-amber-300'}`}>
               {outcome === 'win'
                 ? `+${ONLINE_POINTS.win} points!`
                 : outcome === 'lose'
-                ? `${ONLINE_POINTS.loss} points`
-                : `+${ONLINE_POINTS.draw} points`}
+                  ? `${ONLINE_POINTS.loss} points`
+                  : `+${ONLINE_POINTS.draw} points`}
             </p>
           ) : (
-            <p className="text-sm text-white/60">
-              No points — the game ended in under 6 moves.
-            </p>
+            <p className="text-sm text-white/60">No points — the game ended in under 6 moves.</p>
           ))}
       </GameOverModal>
     </Screen>
