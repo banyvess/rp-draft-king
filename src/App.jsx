@@ -11,25 +11,20 @@ import Leaderboard from './pages/Leaderboard.jsx';
 import Settings from './pages/Settings.jsx';
 import { getProfile, onAuthChange } from './online/supabase.js';
 import { unlockAudio } from './game/sfx.js';
+import { DEFAULT_THEME_ID, ThemeContext, getTheme } from './game/themes.js';
 
 /* ------------------------------------------------------------------ */
 /* Settings (saved on the device)                                      */
 /* ------------------------------------------------------------------ */
 
 const SETTINGS_KEY = 'rpdk:settings';
-const DEFAULT_SETTINGS = {
-  theme: 'wood',
-  showHints: true,
-  musicEnabled: true,
-  musicVolume: 0.4,
-};
+const DEFAULT_SETTINGS = { theme: DEFAULT_THEME_ID, showHints: true, musicEnabled: true, musicVolume: 0.4 };
 
 function loadSettings() {
   try {
-    return {
-      ...DEFAULT_SETTINGS,
-      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'),
-    };
+    const saved = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    // Turn old theme ids ('wood', 'dark') or unknown ones into a current theme id.
+    return { ...saved, theme: getTheme(saved.theme).id };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -42,13 +37,9 @@ function loadSettings() {
 /* ------------------------------------------------------------------ */
 
 function parseHash() {
-  const parts = window.location.hash
-    .replace(/^#\/?/, '')
-    .split('/')
-    .filter(Boolean);
+  const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   // Supabase sign-in redirects put tokens in the hash (#access_token=...): treat as home.
-  if (!parts.length || parts[0].includes('='))
-    return { screen: 'home', params: [] };
+  if (!parts.length || parts[0].includes('=')) return { screen: 'home', params: [] };
   return { screen: parts[0], params: parts.slice(1).map(decodeURIComponent) };
 }
 
@@ -141,6 +132,7 @@ export default function App() {
   }, []);
 
   const shared = { nav, user, profile, refreshProfile, settings, openSignIn };
+  const theme = getTheme(settings.theme);
 
   let page;
   switch (screen) {
@@ -154,13 +146,7 @@ export default function App() {
       page = <OnlineLobby {...shared} />;
       break;
     case 'join':
-      page = (
-        <OnlineLobby
-          key={params[0]}
-          {...shared}
-          joinCode={(params[0] || '').toUpperCase()}
-        />
-      );
+      page = <OnlineLobby key={params[0]} {...shared} joinCode={(params[0] || '').toUpperCase()} />;
       break;
     case 'room':
       page = <OnlineGame key={params[0]} {...shared} roomId={params[0]} />;
@@ -182,29 +168,25 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-[#071233] bg-[radial-gradient(ellipse_at_top,#1d3d8f_0%,#0b1a45_45%,#050b22_100%)] bg-fixed text-white antialiased">
-      <PageTransition key={`${screen}/${params.join('/')}`}>
-        {page}
-      </PageTransition>
-      <MusicPlayer
-        enabled={settings.musicEnabled}
-        volume={settings.musicVolume}
-        onVolumeChange={(v) => updateSettings({ musicVolume: v })}
-        tracksVersion={tracksVersion}
-      />
+    <ThemeContext.Provider value={theme}>
+      <div className="min-h-dvh bg-[#071233] bg-[radial-gradient(ellipse_at_top,#1d3d8f_0%,#0b1a45_45%,#050b22_100%)] bg-fixed text-white antialiased">
+        <PageTransition key={`${screen}/${params.join('/')}`}>{page}</PageTransition>
+        <MusicPlayer
+          enabled={settings.musicEnabled}
+          volume={settings.musicVolume}
+          onVolumeChange={(v) => updateSettings({ musicVolume: v })}
+          tracksVersion={tracksVersion}
+        />
 
-      {/* Sign-in popup, available from any screen via openSignIn() */}
-      <Modal open={signInOpen && !user} onClose={() => setSignInOpen(false)}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xl font-extrabold">Sign In</h2>
-          <IconButton
-            icon="close"
-            label="Close"
-            onClick={() => setSignInOpen(false)}
-          />
-        </div>
-        <SignIn onDone={() => setSignInOpen(false)} />
-      </Modal>
-    </div>
+        {/* Sign-in popup, available from any screen via openSignIn() */}
+        <Modal open={signInOpen && !user} onClose={() => setSignInOpen(false)}>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-xl font-extrabold">Sign In</h2>
+            <IconButton icon="close" label="Close" onClick={() => setSignInOpen(false)} />
+          </div>
+          <SignIn onDone={() => setSignInOpen(false)} />
+        </Modal>
+      </div>
+    </ThemeContext.Provider>
   );
 }
