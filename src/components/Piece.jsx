@@ -1,57 +1,63 @@
 import { memo, useEffect, useRef } from 'react';
+import { getTheme, useTheme } from '../game/themes.js';
 
 /*
- * Premium 3D pieces.
- * The engine still uses 'red' and 'black'. On screen, red is a GOLD coin and black is a SILVER coin.
- * Class strings are written out in full so Tailwind can find them.
+ * Hyper-realistic 3D pieces, drawn only with CSS.
+ *
+ * Layers, bottom to top:
+ *   1. Shadows on the board: a sharp contact shadow + a soft ambient one. They stay on the
+ *      board while the piece lifts, so the piece looks like it is floating above them.
+ *   2. Edge: the side of the piece, shifted down to give it thickness.
+ *   3. Face: the theme's gradient (lit from the top-left), with a soft inner shadow on the
+ *      bottom edge and a bevel highlight on the top edge.
+ *   4. Material details: raised inner ring, brushed metal, wood rings, casino chip marks.
+ *   5. Reflections: a white specular highlight at the top-left, a sharp glint, and a faint
+ *      bounce light at the bottom-right (strength depends on the material).
+ *   6. Crown, king ring and selection ring.
+ *
+ * Colors come from the active theme (React context), or from the `theme` prop.
  */
-const STYLES = {
-  red: {
-    face: 'bg-gradient-to-br from-yellow-300 via-yellow-500 to-yellow-700',
-    edge: 'bg-gradient-to-b from-yellow-700 to-yellow-900',
-    ring: 'border-yellow-200/50',
-    crown: { fill: '#fff7d6', stroke: '#92400e' },
-  },
-  black: {
-    face: 'bg-gradient-to-br from-gray-100 via-gray-400 to-gray-600',
-    edge: 'bg-gradient-to-b from-gray-600 to-gray-800',
-    ring: 'border-white/50',
-    crown: { fill: '#fde047', stroke: '#854d0e' },
-  },
+
+const MATERIALS = {
+  metal: { spec: 0.95, specBlur: 1.2, glint: 0.95, bounce: 0.28, faceShade: 0.45, bevel: 0.7, brushed: true },
+  glass: { spec: 0.9, specBlur: 1.5, glint: 1, bounce: 0.4, faceShade: 0.4, bevel: 0.55 },
+  neon: { spec: 0.85, specBlur: 1.5, glint: 1, bounce: 0.35, faceShade: 0.35, bevel: 0.5 },
+  resin: { spec: 0.75, specBlur: 2, glint: 0.8, bounce: 0.22, faceShade: 0.38, bevel: 0.5 },
+  wood: { spec: 0.35, specBlur: 4, glint: 0, bounce: 0.1, faceShade: 0.4, bevel: 0.35, rings: true },
+  matte: { spec: 0.28, specBlur: 5, glint: 0, bounce: 0.08, faceShade: 0.3, bevel: 0.4 },
+  pixel: { spec: 0, specBlur: 0, glint: 0, bounce: 0, faceShade: 0, bevel: 0 },
 };
 
-function Crown({ fill, stroke }) {
+// 8-bit "circle" made of steps, for the Retro Arcade theme.
+const PIXEL_CLIP =
+  'polygon(25% 0,75% 0,75% 8%,88% 8%,88% 12%,92% 12%,92% 25%,100% 25%,100% 75%,92% 75%,92% 88%,88% 88%,88% 92%,75% 92%,75% 100%,25% 100%,25% 92%,12% 92%,12% 88%,8% 88%,8% 75%,0 75%,0 25%,8% 25%,8% 12%,12% 12%,12% 8%,25% 8%)';
+
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+
+function Crown({ color, pixel }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="absolute inset-[22%] drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]"
+      className="absolute inset-[22%]"
+      style={{ filter: pixel ? 'none' : 'drop-shadow(0 1px 1px rgba(0,0,0,0.55))' }}
+      shapeRendering={pixel ? 'crispEdges' : 'auto'}
       aria-hidden="true"
     >
-      <path
-        d="M3 18h18l-1.6-10-4.6 4.2L12 5 9.2 12.2 4.6 8 3 18z"
-        fill={fill}
-        stroke={stroke}
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-      <rect
-        x="3"
-        y="18.5"
-        width="18"
-        height="2.5"
-        rx="1"
-        fill={fill}
-        stroke={stroke}
-        strokeWidth="0.9"
-      />
-      <circle
-        cx="12"
-        cy="4.6"
-        r="1.3"
-        fill={fill}
-        stroke={stroke}
-        strokeWidth="0.8"
-      />
+      {pixel ? (
+        <path d="M3 19h18v-3H3zM3 15h18V7h-3v4h-3V5h-6v6H6V7H3z" fill={color} />
+      ) : (
+        <>
+          <path
+            d="M3 18h18l-1.6-10-4.6 4.2L12 5 9.2 12.2 4.6 8 3 18z"
+            fill={color}
+            stroke="rgba(0,0,0,0.35)"
+            strokeWidth="0.8"
+            strokeLinejoin="round"
+          />
+          <rect x="3" y="18.5" width="18" height="2.5" rx="1" fill={color} stroke="rgba(0,0,0,0.35)" strokeWidth="0.6" />
+          <circle cx="12" cy="4.6" r="1.3" fill={color} />
+        </>
+      )}
     </svg>
   );
 }
@@ -59,12 +65,13 @@ function Crown({ fill, stroke }) {
 /**
  * A single draughts piece. It fills its parent, so size it with the wrapper.
  *
- * @param {'red'|'black'} color  red = gold coin, black = silver coin
+ * @param {'red'|'black'} color  engine side (its look comes from the theme)
  * @param {boolean} king      crown + glowing ring (pops when a pawn is promoted)
- * @param {boolean} selected  lifted + bright glow ring
- * @param {boolean} lifted    lifted slightly (mouse hover over a piece that can move)
- * @param {boolean} highlight pulsing green ring (e.g. "this piece must capture")
+ * @param {boolean} selected  lifted high + glowing selection ring
+ * @param {boolean} lifted    lifted a little (mouse hover over a piece that can move)
+ * @param {boolean} highlight pulsing ring (e.g. "this piece must capture")
  * @param {boolean} dimmed    faded (piece about to be captured during a multi-jump)
+ * @param {object|string} theme  optional theme (object or id); defaults to the active theme
  */
 function Piece({
   color,
@@ -73,8 +80,15 @@ function Piece({
   lifted = false,
   highlight = false,
   dimmed = false,
+  theme: themeProp,
   className = '',
 }) {
+  const contextTheme = useTheme();
+  const theme = themeProp ? getTheme(themeProp) : contextTheme;
+  const p = theme.pieces[color] || theme.pieces.red;
+  const pixel = theme.shape === 'pixel';
+  const m = MATERIALS[pixel ? 'pixel' : p.material] || MATERIALS.resin;
+
   const coinRef = useRef(null);
   const wasKing = useRef(king);
 
@@ -84,7 +98,7 @@ function Piece({
       coinRef.current.animate(
         [
           { transform: 'translateY(0) scale(1)' },
-          { transform: 'translateY(-12%) scale(1.25)' },
+          { transform: 'translateY(-18%) scale(1.25)' },
           { transform: 'translateY(0) scale(1)' },
         ],
         { duration: 550, easing: 'cubic-bezier(.3,1.6,.5,1)' }
@@ -93,64 +107,192 @@ function Piece({
     wasKing.current = king;
   }, [king]);
 
-  const s = STYLES[color] || STYLES.red;
   const up = selected || lifted;
+  const rise = selected ? 16 : lifted ? 10 : 0; // % of the piece's height
+  const shape = pixel ? { clipPath: PIXEL_CLIP } : { borderRadius: '9999px' };
+
+  /* ---------- shadows on the board ---------- */
+  const contactShadow = pixel
+    ? {
+        ...shape,
+        inset: 0,
+        background: 'rgba(0,0,0,0.6)',
+        transform: `translate(${up ? 14 : 8}%, ${up ? 16 : 11}%)`,
+        opacity: up ? 0.7 : 1,
+      }
+    : {
+        left: '9%',
+        right: '9%',
+        bottom: '-7%',
+        height: '34%',
+        borderRadius: '9999px',
+        background: 'rgba(0,0,0,0.85)',
+        filter: `blur(${up ? 3.5 : 1.2}px)`,
+        transform: `scale(${up ? 0.82 : 1})`,
+        opacity: up ? 0.45 : 0.95,
+      };
+  const ambientShadow = {
+    left: '-4%',
+    right: '-4%',
+    bottom: '-14%',
+    height: '50%',
+    borderRadius: '9999px',
+    background: 'rgba(0,0,0,0.45)',
+    filter: `blur(${up ? 9 : 6}px)`,
+    opacity: up ? 0.6 : 0.8,
+  };
+
+  /* ---------- face lighting ---------- */
+  const faceShadow = pixel
+    ? 'none'
+    : [
+        `inset 0 2px 2px rgba(255,255,255,${m.bevel})`, // bevel highlight on the top edge
+        `inset 0 -5px 8px rgba(0,0,0,${m.faceShade})`, // soft inner shadow on the bottom edge
+        `inset 0 0 0 1px rgba(0,0,0,0.18)`,
+        p.glow ? `0 0 14px 2px ${p.glow}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
 
   return (
-    <div
-      className={`relative h-full w-full transition-opacity duration-200 ${
-        dimmed ? 'opacity-35' : 'opacity-100'
-      } ${className}`}
-    >
-      {/* Shadow on the board. It stays put and gets softer as the coin lifts. */}
-      <div
-        className={`absolute inset-x-[6%] bottom-[-8%] h-[40%] rounded-full bg-black/60 blur-[3px] transition-all duration-200 ${
-          up ? 'scale-90 opacity-50' : 'opacity-90'
-        }`}
-      />
+    <div className={`relative h-full w-full ${className}`} style={{ opacity: dimmed ? 0.35 : 1, transition: 'opacity 200ms' }}>
+      {/* 1. Shadows (stay on the board) */}
+      {!pixel && <div className="absolute" style={{ ...ambientShadow, transition: `all 220ms ${EASE}` }} />}
+      <div className="absolute" style={{ ...contactShadow, transition: `all 220ms ${EASE}` }} />
 
-      {/* The coin (lifts on hover or select) */}
+      {/* The piece itself (lifts) */}
       <div
         ref={coinRef}
-        className={`absolute inset-0 transition-transform duration-200 ease-out ${
-          selected
-            ? '-translate-y-1 scale-105'
-            : lifted
-            ? '-translate-y-1'
-            : 'translate-y-0'
-        }`}
+        className="absolute inset-0"
+        style={{
+          transform: `translateY(-${rise}%) scale(${selected ? 1.06 : 1})`,
+          transition: `transform 220ms ${EASE}`,
+        }}
       >
-        {/* Side of the coin, for thickness */}
+        {/* 2. Edge (thickness) */}
         <div
-          className={`absolute inset-0 translate-y-[8%] rounded-full ${s.edge} shadow-[0_3px_6px_rgba(0,0,0,0.7)]`}
+          className="absolute inset-0"
+          style={{
+            ...shape,
+            background:
+              p.pattern === 'chip'
+                ? `repeating-conic-gradient(from 0deg, rgba(255,255,255,0.75) 0 8deg, transparent 8deg 30deg), ${p.edge}`
+                : p.edge,
+            transform: `translateY(${pixel ? 10 : 8}%)`,
+            boxShadow: pixel ? 'none' : 'inset 0 -3px 4px rgba(0,0,0,0.55), inset 0 1px 1px rgba(255,255,255,0.18)',
+          }}
         />
 
-        {/* Top face */}
-        <div
-          className={`absolute inset-0 overflow-hidden rounded-full ${s.face} shadow-[inset_0_2px_3px_rgba(255,255,255,0.7),inset_0_-3px_6px_rgba(0,0,0,0.4)]`}
-        >
-          {/* Raised inner ring */}
-          <div
-            className={`absolute inset-[17%] rounded-full border-2 ${s.ring} shadow-[inset_0_2px_4px_rgba(0,0,0,0.35),0_1px_1px_rgba(255,255,255,0.35)]`}
-          />
-          {/* Shine */}
-          <div className="absolute left-[14%] top-[8%] h-[30%] w-[50%] -rotate-[25deg] rounded-full bg-white/45 blur-[2px]" />
-          {king && <Crown {...s.crown} />}
+        {/* 3. Face */}
+        <div className="absolute inset-0 overflow-hidden" style={{ ...shape, background: p.face, boxShadow: faceShadow }}>
+          {/* Wood rings */}
+          {m.rings && (
+            <div
+              className="absolute inset-0 rounded-full"
+              style={{
+                background:
+                  'repeating-radial-gradient(circle at 42% 46%, rgba(70,40,10,0.13) 0 1.5px, transparent 1.5px 5px)',
+              }}
+            />
+          )}
+
+          {/* Brushed metal */}
+          {m.brushed && (
+            <div
+              className="absolute inset-0 rounded-full"
+              style={{
+                background:
+                  'conic-gradient(from 20deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0.22) 40deg, rgba(255,255,255,0) 90deg, rgba(255,255,255,0.16) 200deg, rgba(255,255,255,0) 250deg, rgba(255,255,255,0.2) 330deg, rgba(255,255,255,0) 360deg)',
+                mixBlendMode: 'overlay',
+              }}
+            />
+          )}
+
+          {/* Casino chip marks */}
+          {p.pattern === 'chip' && (
+            <div
+              className="absolute inset-[3%] rounded-full"
+              style={{
+                background: 'repeating-conic-gradient(from 0deg, rgba(255,255,255,0.85) 0 10deg, transparent 10deg 30deg)',
+                WebkitMask: 'radial-gradient(circle, transparent 68%, #000 69%, #000 82%, transparent 83%)',
+                mask: 'radial-gradient(circle, transparent 68%, #000 69%, #000 82%, transparent 83%)',
+              }}
+            />
+          )}
+
+          {/* 4. Raised inner ring / pixel inner square */}
+          {pixel ? (
+            <>
+              <div className="absolute left-[22%] top-[18%] h-[14%] w-[14%]" style={{ background: p.rim }} />
+              <div className="absolute left-[36%] top-[18%] h-[7%] w-[10%]" style={{ background: p.rim, opacity: 0.7 }} />
+              <div className="absolute left-[22%] top-[32%] h-[10%] w-[7%]" style={{ background: p.rim, opacity: 0.7 }} />
+            </>
+          ) : (
+            <div
+              className="absolute inset-[16%] rounded-full"
+              style={{
+                border: `1.5px solid ${p.rim}`,
+                boxShadow: 'inset 0 2px 3px rgba(0,0,0,0.3), 0 1px 0 rgba(255,255,255,0.35), 0 -1px 0 rgba(0,0,0,0.15)',
+              }}
+            />
+          )}
+
+          {/* 5. Reflections */}
+          {m.spec > 0 && (
+            <div
+              className="absolute left-[11%] top-[7%] h-[32%] w-[48%] rounded-full"
+              style={{
+                background: `radial-gradient(ellipse at 50% 45%, rgba(255,255,255,${m.spec}) 0%, rgba(255,255,255,${m.spec * 0.35}) 45%, transparent 72%)`,
+                filter: `blur(${m.specBlur}px)`,
+                transform: 'rotate(-28deg)',
+              }}
+            />
+          )}
+          {m.glint > 0 && (
+            <div
+              className="absolute left-[21%] top-[15%] h-[9%] w-[9%] rounded-full"
+              style={{ background: `rgba(255,255,255,${m.glint})`, filter: 'blur(0.6px)' }}
+            />
+          )}
+          {m.bounce > 0 && (
+            <div
+              className="absolute inset-0 rounded-full"
+              style={{ background: `radial-gradient(circle at 72% 86%, rgba(255,255,255,${m.bounce}), transparent 38%)` }}
+            />
+          )}
+
+          {king && <Crown color={p.ink} pixel={pixel} />}
         </div>
 
-        {/* King: glowing gold ring */}
-        {king && (
-          <div className="absolute -inset-[3px] rounded-full ring-2 ring-amber-300/90 shadow-[0_0_10px_3px_rgba(252,211,77,0.55)]" />
-        )}
+        {/* 6. King: glowing ring */}
+        {king &&
+          (pixel ? (
+            <div className="absolute -inset-[6%]" style={{ border: `3px solid ${theme.accent}` }} />
+          ) : (
+            <div
+              className="absolute -inset-[3px] rounded-full"
+              style={{ boxShadow: `0 0 0 2px ${theme.accent}, 0 0 12px 3px ${theme.accentGlow}` }}
+            />
+          ))}
 
         {/* Selected: bright glow */}
-        {selected && (
-          <div className="absolute -inset-[5px] rounded-full ring-[3px] ring-sky-300 shadow-[0_0_16px_4px_rgba(125,211,252,0.7)]" />
-        )}
+        {selected &&
+          (pixel ? (
+            <div className="absolute -inset-[10%]" style={{ border: `4px dashed ${theme.accent}` }} />
+          ) : (
+            <div
+              className="absolute -inset-[5px] rounded-full"
+              style={{ boxShadow: `0 0 0 3px ${theme.accent}, 0 0 18px 5px ${theme.accentGlow}` }}
+            />
+          ))}
       </div>
 
+      {/* Must-capture highlight */}
       {highlight && (
-        <div className="absolute -inset-1 animate-pulse rounded-full border-[3px] border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]" />
+        <div
+          className={`absolute -inset-1 animate-pulse ${pixel ? '' : 'rounded-full'}`}
+          style={{ border: `3px solid ${theme.hint}`, boxShadow: `0 0 12px ${theme.hintGlow}` }}
+        />
       )}
     </div>
   );
