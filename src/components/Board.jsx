@@ -13,27 +13,10 @@ import {
   toAlgebraic,
 } from '../game/logic.js';
 import { sfx, vibrate, unlockAudio } from '../game/sfx.js';
+import { THEMES, ThemeContext, getTheme, useTheme } from '../game/themes.js';
 
-export const BOARD_THEMES = {
-  wood: {
-    id: 'wood',
-    name: 'Classic Wood',
-    light: '#ecd3a5',
-    dark: '#9c6434',
-    frame: 'linear-gradient(145deg, #7a4a24, #3f240f)',
-    lastMove: 'rgba(250, 204, 21, 0.38)',
-    step: 'rgba(250, 204, 21, 0.55)',
-  },
-  dark: {
-    id: 'dark',
-    name: 'Dark Mode',
-    light: '#334155',
-    dark: '#0f172a',
-    frame: 'linear-gradient(145deg, #1e293b, #020617)',
-    lastMove: 'rgba(56, 189, 248, 0.28)',
-    step: 'rgba(56, 189, 248, 0.5)',
-  },
-};
+/** Kept for older code (Settings) that imports the theme list from here. */
+export const BOARD_THEMES = THEMES;
 
 const CELL = 100 / BOARD_SIZE; // % size of one square
 const SLIDE_MS = 280;
@@ -111,7 +94,7 @@ function Ghost({ color, king, style }) {
   }, []);
   return (
     <div className="pointer-events-none absolute" style={style}>
-      <div ref={ref} className="absolute inset-[7%]">
+      <div ref={ref} className="absolute inset-[10%] top-[6%] bottom-[14%]">
         <Piece color={color} king={king} />
       </div>
     </div>
@@ -126,7 +109,7 @@ function Ghost({ color, king, style }) {
  * @param {boolean}  interactive  false while the AI is thinking / waiting for opponent
  * @param {'red'|'black'|null} playerColor  only this color can be moved (null = whoever's turn, offline)
  * @param {boolean}  flipped      show Black at the bottom (online games as Black)
- * @param {'wood'|'dark'} theme
+ * @param {string|object} theme  theme id from themes.js (or a theme object); defaults to the active theme
  * @param {boolean}  showHints    green dots + "must capture" highlights
  */
 export default function Board({
@@ -135,15 +118,20 @@ export default function Board({
   interactive = true,
   playerColor = null,
   flipped = false,
-  theme = 'wood',
+  theme,
   showHints = true,
 }) {
-  const t = BOARD_THEMES[theme] || BOARD_THEMES.wood;
+  const activeTheme = useTheme();
+  const t = theme ? getTheme(theme) : activeTheme;
+  const pixel = t.shape === 'pixel';
+  const outerRadius = `${t.radius}px`;
+  const innerRadius = `${Math.round(t.radius * 0.45)}px`;
   const { board, turn, lastMove, status } = state;
 
   const [selected, setSelected] = useState(null); // [r, c]
   const [steps, setSteps] = useState([]); // landing squares tapped so far (multi-jump)
   const [flash, setFlash] = useState(false); // briefly highlight the pieces that can move
+  const [hovered, setHovered] = useState(null); // square key under the mouse (desktop only)
 
   const legalMoves = useMemo(() => getLegalMoves(board, turn), [board, turn]);
   const movable = useMemo(() => getMovablePieces(legalMoves), [legalMoves]);
@@ -276,92 +264,136 @@ export default function Board({
   const stepTaken = (r, c) => steps.some((s) => sameSquare(s, [r, c]));
 
   return (
-    <div
-      className="relative mx-auto aspect-square w-full max-w-[min(94vw,560px)] select-none rounded-2xl p-2 shadow-2xl sm:p-3"
-      style={{ background: t.frame }}
-    >
-      <div className="relative h-full w-full overflow-hidden rounded-lg ring-1 ring-black/40">
-        {/* Squares (handle taps) */}
-        <div className="absolute inset-0 grid grid-cols-8 grid-rows-8">
-          {Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, i) => {
-            const [r, c] = view(Math.floor(i / BOARD_SIZE), i % BOARD_SIZE);
-            const playable = isPlayableSquare(r, c);
-            return (
-              <div
-                key={i}
-                role={playable ? 'button' : undefined}
-                aria-label={playable ? toAlgebraic([r, c]) : undefined}
-                onClick={playable ? () => handleSquare(r, c) : undefined}
-                className={`relative ${playable && canInteract ? 'cursor-pointer' : ''}`}
-                style={{ background: playable ? t.dark : t.light }}
-              >
-                {isLast(r, c) && <div className="absolute inset-0" style={{ background: t.lastMove }} />}
-                {stepTaken(r, c) && <div className="absolute inset-0" style={{ background: t.step }} />}
-              </div>
-            );
-          })}
-        </div>
+    <ThemeContext.Provider value={t}>
+      <div
+        className="relative mx-auto aspect-square w-full max-w-[min(94vw,560px)] select-none p-2.5 sm:p-3.5"
+        style={{
+          background: t.frame,
+          border: t.frameBorder,
+          borderRadius: outerRadius,
+          boxShadow: t.frameShadow || '0 30px 60px -15px rgba(0,0,0,0.85), 0 12px 24px rgba(0,0,0,0.55)',
+        }}
+      >
+        {/* Frame bevel: light on the top edge, shade on the bottom edge */}
+        {!pixel && (
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              borderRadius: outerRadius,
+              boxShadow:
+                'inset 0 2px 1px rgba(255,255,255,0.25), inset 0 -3px 4px rgba(0,0,0,0.55), inset 2px 0 2px rgba(255,255,255,0.08)',
+            }}
+          />
+        )}
 
-        {/* Pieces */}
-        <div className="pointer-events-none absolute inset-0">
-          {removed.map((g) => (
-            <Ghost
-              key={`ghost-${g.id}-${trackRef.current.nextId}`}
-              color={g.piece.color}
-              king={g.piece.king}
-              style={posStyle(g.r, g.c)}
-            />
-          ))}
-          {pieces.map(({ id, r, c, piece }) => {
-            const isSel = sameSquare(selected, [r, c]);
-            const [pr, pc] = isSel && steps.length ? steps[steps.length - 1] : [r, c];
-            const k = squareKey(r, c);
-            return (
-              <div
-                key={id}
-                className="absolute"
-                style={{
-                  ...posStyle(pr, pc),
-                  zIndex: isSel ? 20 : 10,
-                  transition: `left ${SLIDE_MS}ms ease-in-out, top ${SLIDE_MS}ms ease-in-out`,
-                }}
-              >
-                <div className="absolute inset-[7%]">
-                  <Piece
-                    color={piece.color}
-                    king={piece.king}
-                    selected={isSel}
-                    highlight={highlightMovable && movable.has(k)}
-                    dimmed={pendingCaptures.has(k)}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Legal-move dots (above the pieces, never block taps) */}
-        {showHints && (
-          <div className="pointer-events-none absolute inset-0 z-30">
-            {nextSteps.map(({ square, moves }) => {
-              const isCaptureStep = moves[0].captures.length > 0;
+        <div
+          className="relative h-full w-full overflow-hidden ring-1 ring-black/60"
+          style={{ borderRadius: innerRadius }}
+          onPointerLeave={() => setHovered(null)}
+        >
+          {/* Squares (handle taps) */}
+          <div className="absolute inset-0 grid grid-cols-8 grid-rows-8">
+            {Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, i) => {
+              const [r, c] = view(Math.floor(i / BOARD_SIZE), i % BOARD_SIZE);
+              const playable = isPlayableSquare(r, c);
               return (
                 <div
-                  key={squareKey(...square)}
-                  className="absolute flex items-center justify-center"
-                  style={posStyle(square[0], square[1])}
+                  key={i}
+                  role={playable ? 'button' : undefined}
+                  aria-label={playable ? toAlgebraic([r, c]) : undefined}
+                  onClick={playable ? () => handleSquare(r, c) : undefined}
+                  onPointerEnter={
+                    playable ? (e) => e.pointerType === 'mouse' && setHovered(squareKey(r, c)) : undefined
+                  }
+                  className={`relative ${playable && canInteract ? 'cursor-pointer' : ''}`}
+                  style={{ background: playable ? t.dark : t.light }}
                 >
-                  <span
-                    className={`block rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] ${
-                      isCaptureStep ? 'h-[42%] w-[42%] ring-4 ring-emerald-200/70' : 'h-[32%] w-[32%]'
-                    } animate-pulse`}
-                  />
+                  {isLast(r, c) && <div className="absolute inset-0" style={{ background: t.lastMove }} />}
+                  {stepTaken(r, c) && <div className="absolute inset-0" style={{ background: t.step }} />}
                 </div>
               );
             })}
           </div>
-        )}
+
+          {/* Theme texture (stars, scanlines, veins…), then the recessed look and a soft sheen.
+              All above the squares and below the pieces; none of them block taps. */}
+          {t.overlay && <div className="pointer-events-none absolute inset-0" style={{ background: t.overlay }} />}
+          <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_22px_rgba(0,0,0,0.6),inset_0_4px_8px_rgba(0,0,0,0.45)]" />
+          {t.sheen !== 'none' && (
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{ background: t.sheen || 'radial-gradient(ellipse at 30% 20%, rgba(255,255,255,0.12), transparent 60%)' }}
+            />
+          )}
+
+          {/* Pieces */}
+          <div className="pointer-events-none absolute inset-0">
+            {removed.map((g) => (
+              <Ghost
+                key={`ghost-${g.id}-${trackRef.current.nextId}`}
+                color={g.piece.color}
+                king={g.piece.king}
+                style={posStyle(g.r, g.c)}
+              />
+            ))}
+            {pieces.map(({ id, r, c, piece }) => {
+              const isSel = sameSquare(selected, [r, c]);
+              const [pr, pc] = isSel && steps.length ? steps[steps.length - 1] : [r, c];
+              const k = squareKey(r, c);
+              return (
+                <div
+                  key={id}
+                  className="absolute"
+                  style={{
+                    ...posStyle(pr, pc),
+                    zIndex: isSel ? 20 : 10,
+                    transition: `left ${SLIDE_MS}ms ease-in-out, top ${SLIDE_MS}ms ease-in-out`,
+                  }}
+                >
+                  <div className="absolute inset-[10%] top-[6%] bottom-[14%]">
+                    <Piece
+                      color={piece.color}
+                      king={piece.king}
+                      selected={isSel}
+                      lifted={canInteract && !selected && hovered === k && movable.has(k)}
+                      highlight={highlightMovable && movable.has(k)}
+                      dimmed={pendingCaptures.has(k)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Legal-move dots (above the pieces, never block taps) */}
+          {showHints && (
+            <div className="pointer-events-none absolute inset-0 z-30">
+              {nextSteps.map(({ square, moves }) => {
+                const isCaptureStep = moves[0].captures.length > 0;
+                return (
+                  <div
+                    key={squareKey(...square)}
+                    className="absolute flex items-center justify-center"
+                    style={posStyle(square[0], square[1])}
+                  >
+                    <span
+                      className={`block animate-pulse ${pixel ? '' : 'rounded-full'} ${
+                        isCaptureStep ? 'h-[42%] w-[42%]' : 'h-[32%] w-[32%]'
+                      }`}
+                      style={{
+                        background: t.hint,
+                        boxShadow: isCaptureStep
+                          ? `0 0 0 4px ${t.hintGlow}, 0 0 14px ${t.hintGlow}`
+                          : `0 0 12px ${t.hintGlow}`,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </ThemeContext.Provider>
   );
 }
